@@ -1,0 +1,70 @@
+{
+  "id": "kino-plugin-juanskip",
+  "name": "JuanSkip",
+  "version": "1.0.3",
+  "apiVersion": 12,
+  "entry": "plugin.js",
+  "description": "Salta intros, créditos y recaps automáticamente en series, películas y anime con AniSkip y TheIntroDB.",
+  "author": "JuandreXter",
+  "homepage": "https://github.com/JuandreXter/kino-plugin-juanskip",
+  "color": "#8B5CF6",
+  "icon": "icon.png",
+  "discoverable": true,
+  "categories": [
+    "anime",
+    "series",
+    "movies",
+    "utilities"
+  ],
+  "capabilities": [
+    "segments"
+  ],
+  "hosts": [
+    "api.aniskip.com",
+    "api.theintrodb.org",
+    "graphql.anilist.co"
+  ],
+  "settings": [
+    {
+      "key": "enable_theintrodb",
+      "type": "toggle",
+      "label": "TheIntroDB (Series y Películas)",
+      "hint": "Buscar intros y créditos en la base comunitaria TheIntroDB",
+      "default": true
+    },
+    {
+      "key": "enable_aniskip",
+      "type": "toggle",
+      "label": "AniSkip (Anime)",
+      "hint": "Buscar openings y endings en AniSkip para anime",
+      "default": true
+    },
+    {
+      "key": "donate",
+      "type": "section",
+      "label": "Donar",
+      "labelEn": "Donate",
+      "hint": "Elige método de pago",
+      "hintEn": "Choose a payment method"
+    },
+    {
+      "key": "donate_kofi",
+      "type": "link",
+      "label": "Ko-fi",
+      "labelEn": "Ko-fi",
+      "url": "https://ko-fi.com/JuandreXter"
+    },
+    {
+      "key": "donate_mp",
+      "type": "link",
+      "label": "MercadoPago",
+      "labelEn": "MercadoPago",
+      "url": "https://link.mercadopago.com.co/juandrexterplugins"
+    }
+  ],
+  "creator": "JuandreXter",
+  "signature": {
+    "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
+    "value": "184d60efb671ce0ab8c49bc7161fd503e4e44401a510f35cb517d84ce7c4f4c71615597fe1fbb84672dd0aded12322abd247fab02a2dd18572e00fcd60111f02"
+  }
+}
