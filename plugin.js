@@ -5,7 +5,7 @@ const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
 const INTROHATER_API = "https://introhater.com/api/v1/segments";
-const PLUGIN_VERSION = "1.0.9";
+const PLUGIN_VERSION = "1.0.10";
 try { console.log("[JuanSkip] plugin loaded, version " + PLUGIN_VERSION); } catch (_) {}
 
 // Logs robustos / último dato obtenido (para el panel del reproductor)
@@ -91,20 +91,9 @@ async function fetchTheIntroDB(params) {
 
       if (endMs == null || endMs - startMs < 1000) continue;
 
-      // Agrupar categorías de TheIntroDB bajo los botones que Kino sí soporta
-      // (intro y credits/outro): recap temprano -> intro; preview final -> credits
-      let kinoType = baseType;
-      if (baseType === "recap") {
-        const early = startMs < 180000 || (durationMs != null && startMs < durationMs * 0.3);
-        if (early) kinoType = "intro";
-      } else if (baseType === "preview") {
-        const trailing = (durationMs != null && startMs >= durationMs * 0.6) || (durationMs == null && startMs >= 180000);
-        if (trailing) kinoType = "credits";
-      }
-
       if (startMs >= 0) {
         segments.push({
-          type: kinoType,
+          type: baseType,
           startMs,
           endMs,
         });
@@ -188,9 +177,7 @@ async function fetchAniSkip(params) {
         type = "outro";
       }
     } else if (item.skipType === "recap") {
-      // AniSkip: el recap es "previously on..." al inicio; se promueve a intro
-      // para que Kino muestre el botón de saltar
-      type = "intro";
+      type = "recap";
     }
 
     if (type) {
@@ -237,7 +224,7 @@ async function fetchIntroHater(params) {
     let type = null;
     if (label === "intro" || label === "op") type = "intro";
     else if (label === "outro" || label === "credits" || label === "ed") type = "credits";
-    else if (label === "recap") type = "intro";
+    else if (label === "recap") type = "recap";
     else if (label === "preview") type = "preview";
     else continue;
 
@@ -271,14 +258,30 @@ function cleanSegments(list, durationMs) {
   }
 
   // Agrupar las categorías de TheIntroDB bajo los botones que Kino soporta
-  // (intro y credits/outro): todo recap se promueve a intro para que sea saltabe;
-  // preview final se convierte a credits para agruparse con los créditos.
+  // (intro y credits/outro). Solo se promueve recap->intro y preview->credits
+  // cuando están adyacentes (gap <= 10s) a un segmento existente del tipo
+  // destino, o cuando no hay ninguno de ese tipo. Así un recap lejano no
+  // "tapa" la intro real (Kino usa la intro más temprana).
+  // Primero: recap adyacente a una intro existente -> fusionar (se hará luego);
+  // recap aislado se promueve a intro solo si no hay otra intro.
+  const hasIntro = valid.some((s) => s.type === "intro");
+  const hasCredits = valid.some((s) => s.type === "credits" || s.type === "outro");
   for (const seg of valid) {
-    if (seg.type === "recap") seg.type = "intro";
+    if (seg.type === "recap") {
+      const adjacentIntro = valid.some((c) => c.type === "intro" && Math.abs(c.startMs - seg.endMs) <= 10000 && c.startMs >= seg.startMs);
+      const adjacentIntro2 = valid.some((c) => c.type === "intro" && Math.abs(seg.startMs - c.endMs) <= 10000);
+      if (adjacentIntro || adjacentIntro2 || !hasIntro) {
+        seg.type = "intro";
+      }
+      // si no, se mantiene "recap" (Kino no le pone botón, pero no tapa la intro)
+    }
     if (seg.type === "preview") {
-      const laterCredits = valid.some((c) => c.type === "credits" && c.startMs > seg.startMs);
+      const laterCredits = valid.some((c) => (c.type === "credits" || c.type === "outro") && c.startMs > seg.startMs);
       const isTrailing = !knownDuration || seg.startMs >= durationMs * 0.6;
-      if (!laterCredits && isTrailing) seg.type = "credits";
+      const adjacentCredits = valid.some((c) => (c.type === "credits" || c.type === "outro") && Math.abs(c.startMs - seg.endMs) <= 10000);
+      if ((!laterCredits && isTrailing) || adjacentCredits || !hasCredits) {
+        seg.type = "credits";
+      }
     }
   }
 
