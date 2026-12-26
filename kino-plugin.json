@@ -1,8 +1,8 @@
 {
   "id": "kino-plugin-juanskip",
   "name": "JuanSkip",
-  "version": "1.0.4",
-  "apiVersion": 12,
+  "version": "1.0.5",
+  "apiVersion": 14,
   "entry": "plugin.js",
   "description": "Salta intros, créditos y recaps automáticamente en series, películas y anime con AniSkip y TheIntroDB.",
   "author": "JuandreXter",
@@ -17,7 +17,8 @@
     "utilities"
   ],
   "capabilities": [
-    "segments"
+    "segments",
+    "playerPanelTab"
   ],
   "hosts": [
     "api.aniskip.com",
@@ -65,6 +66,9 @@
   "creator": "JuandreXter",
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "81491579ca868293eab17b35ae936471b2a0357d30330f22a3ba770bf568656472b67a958887a9aa9208a8f332f08ba2d1ce5ac891e26429ac86d9deea48b305"
+    "value": "e4d7dfc23c77cff5353c1698ec1a181060be024a4fd31cb5fdbcdce155d57d44e302d9e64ea26965aa8eabbf667137e52893af1408d4b2f85a5300fb0bc1a106"
+  },
+  "panel": {
+    "contributes": true
   }
 }

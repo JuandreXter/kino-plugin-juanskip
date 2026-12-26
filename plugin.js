@@ -5,6 +5,11 @@ const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
 
+// Logs robustos / último dato obtenido (para el panel del reproductor)
+let lastTheIntroDBRaw = null;
+let lastAniSkipRaw = null;
+let lastSegmentsResult = null;
+
 function isEnabled(key, defaultValue = true) {
   try {
     if (typeof kino !== "undefined" && kino && kino.config && typeof kino.config.get === "function") {
@@ -40,6 +45,8 @@ async function fetchTheIntroDB(params) {
   if (!res || !res.ok) return [];
 
   const data = await res.json();
+  lastTheIntroDBRaw = data;
+  try { console.log("[JuanSkip] TheIntroDB raw:", JSON.stringify(data)); } catch (_) {}
   if (!data || typeof data !== "object") return [];
 
   const segments = [];
@@ -153,6 +160,8 @@ async function fetchAniSkip(params) {
   if (!res || !res.ok) return [];
 
   const data = await res.json();
+  lastAniSkipRaw = data;
+  try { console.log("[JuanSkip] AniSkip raw:", JSON.stringify(data)); } catch (_) {}
   if (!data || !data.found || !Array.isArray(data.results)) return [];
 
   const segments = [];
@@ -310,5 +319,144 @@ export async function segments(query) {
   const results = await Promise.all(fetchTasks);
   const combined = results.flat();
 
-  return cleanSegments(combined, durationMs);
+  const cleaned = cleanSegments(combined, durationMs);
+  lastSegmentsResult = cleaned;
+  try { console.log("[JuanSkip] segments final:", JSON.stringify(cleaned)); } catch (_) {}
+  return cleaned;
+}
+
+// Panel del reproductor (contribuido): muestra los datos obtenidos por JuanSkip
+function truncateText(s, max) {
+  s = String(s == null ? "" : s);
+  return s.length > max ? s.slice(0, max) + "…" : s;
+}
+
+export async function panel(context) {
+  try {
+    console.log("[JuanSkip] panel context:", JSON.stringify(context));
+  } catch (_) {}
+
+  const ids = (context && context.ids) || {};
+  const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
+  const imdbId = typeof ids.imdb === "string" ? ids.imdb : null;
+  const tmdbId = typeof ids.tmdb === "number" ? ids.tmdb : null;
+  const tvdbId = typeof ids.tvdb === "number" ? ids.tvdb : null;
+  const malId = typeof ids.mal === "number" ? ids.mal : null;
+  const anilistId = typeof ids.anilist === "number" ? ids.anilist : null;
+  const showTitle = context.title || null;
+  const durationMs = context.durationMs && Number.isInteger(context.durationMs) && context.durationMs > 0 ? context.durationMs : null;
+  const season = typeof context.season === "number" ? context.season : null;
+  const episode = typeof context.episode === "number" ? context.episode : null;
+
+  // TheIntroDB raw
+  let tidbRaw = null;
+  let tidbError = null;
+  let tidbUrl = null;
+  if (imdbId || tmdbId || tvdbId) {
+    try {
+      const sp = [];
+      if (imdbId && /^tt\d{5,10}$/.test(imdbId)) sp.push("imdb_id=" + encodeURIComponent(imdbId));
+      else if (tmdbId) sp.push("tmdb_id=" + encodeURIComponent(tmdbId));
+      else if (tvdbId) sp.push("tvdb_id=" + encodeURIComponent(tvdbId));
+      if (isEpisode) {
+        if (season !== null) sp.push("season=" + encodeURIComponent(season));
+        if (episode !== null) sp.push("episode=" + encodeURIComponent(episode));
+      }
+      tidbUrl = THEINTRODB_API + "?" + sp.join("&");
+      console.log("[JuanSkip][panel] TheIntroDB URL:", tidbUrl);
+      const res = await kino.fetch(tidbUrl, { headers: { Accept: "application/json" } });
+      console.log("[JuanSkip][panel] TheIntroDB status:", res && res.status);
+      if (res && res.ok) {
+        tidbRaw = await res.json();
+        console.log("[JuanSkip][panel] TheIntroDB raw:", JSON.stringify(tidbRaw));
+      } else {
+        tidbError = "HTTP " + (res ? res.status : "sin respuesta");
+      }
+    } catch (e) {
+      tidbError = String(e);
+      console.log("[JuanSkip][panel] TheIntroDB error:", tidbError);
+    }
+  } else {
+    tidbError = "Sin identificadores (imdb/tmdb/tvdb)";
+  }
+
+  // AniSkip raw
+  let aniskipRaw = null;
+  let aniskipError = null;
+  let aniskipUrl = null;
+  if (isEpisode && (malId || anilistId || showTitle)) {
+    try {
+      let finalMalId = malId;
+      if (!finalMalId && (anilistId || showTitle)) {
+        finalMalId = await resolveMalId(anilistId, showTitle);
+      }
+      if (finalMalId && episode !== null) {
+        const episodeLength = durationMs && durationMs > 0 ? Math.round(durationMs / 1000) : 0;
+        aniskipUrl = `${ANISKIP_API}/${encodeURIComponent(finalMalId)}/${encodeURIComponent(episode)}?types=op&types=ed&types=mixed-op&types=mixed-ed&types=recap&episodeLength=${episodeLength}`;
+        console.log("[JuanSkip][panel] AniSkip URL:", aniskipUrl);
+        const res = await kino.fetch(aniskipUrl, { headers: { Accept: "application/json" } });
+        console.log("[JuanSkip][panel] AniSkip status:", res && res.status);
+        if (res && res.ok) {
+          aniskipRaw = await res.json();
+          console.log("[JuanSkip][panel] AniSkip raw:", JSON.stringify(aniskipRaw));
+        } else {
+          aniskipError = "HTTP " + (res ? res.status : "sin respuesta");
+        }
+      } else {
+        aniskipError = "Sin MAL id resuelto o episodio";
+      }
+    } catch (e) {
+      aniskipError = String(e);
+      console.log("[JuanSkip][panel] AniSkip error:", aniskipError);
+    }
+  } else {
+    aniskipError = "No aplica (no es episodio o sin MAL/AniList/título)";
+  }
+
+  // Segmentos finales
+  let finalSegments = [];
+  try {
+    finalSegments = await segments({
+      kind: context.kind,
+      season: context.season,
+      episode: context.episode,
+      title: context.title,
+      show: { title: context.title, ids },
+      ids,
+      durationMs,
+    });
+  } catch (e) {
+    console.log("[JuanSkip][panel] segments() error:", e);
+  }
+
+  const nodes = [];
+  nodes.push({ type: "section", title: "JuanSkip — datos obtenidos" });
+  nodes.push({ type: "text", text: "Título: " + (context.title || "?") });
+  nodes.push({ type: "text", text: "Tipo: " + context.kind + "  Temporada: " + (season !== null ? season : "-") + "  Episodio: " + (episode !== null ? episode : "-") });
+  nodes.push({ type: "text", text: "Duración: " + (durationMs ? Math.round(durationMs / 1000) + "s" : "desconocida") });
+  nodes.push({ type: "text", text: "IDs: " + truncateText(JSON.stringify(ids), 1800) });
+  if (context.foreign) nodes.push({ type: "text", text: "Origen: " + (context.source ? context.source.pluginId + " / " + context.source.name : "contribuido") });
+
+  nodes.push({ type: "section", title: "TheIntroDB (raw)" });
+  if (tidbUrl) nodes.push({ type: "text", text: "URL: " + truncateText(tidbUrl, 500) });
+  if (tidbError) nodes.push({ type: "text", text: "Error: " + tidbError });
+  else if (tidbRaw) nodes.push({ type: "text", text: truncateText(JSON.stringify(tidbRaw), 1800) });
+  else nodes.push({ type: "text", text: "Sin respuesta" });
+
+  nodes.push({ type: "section", title: "AniSkip (raw)" });
+  if (aniskipUrl) nodes.push({ type: "text", text: "URL: " + truncateText(aniskipUrl, 500) });
+  if (aniskipError) nodes.push({ type: "text", text: "Info: " + aniskipError });
+  else if (aniskipRaw) nodes.push({ type: "text", text: truncateText(JSON.stringify(aniskipRaw), 1800) });
+  else nodes.push({ type: "text", text: "Sin respuesta" });
+
+  nodes.push({ type: "section", title: "Segmentos finales (JuanSkip)" });
+  if (finalSegments && finalSegments.length) {
+    for (const s of finalSegments) {
+      nodes.push({ type: "text", text: s.type + ": " + Math.round(s.startMs / 1000) + "s → " + (s.endMs ? Math.round(s.endMs / 1000) + "s" : "fin") });
+    }
+  } else {
+    nodes.push({ type: "text", text: "Ninguno" });
+  }
+
+  return { presentation: "panel", title: "JuanSkip", elements: nodes };
 }
