@@ -5,7 +5,7 @@ const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
 const INTROHATER_API = "https://introhater.com/api/v1/segments";
-const PLUGIN_VERSION = "1.0.8";
+const PLUGIN_VERSION = "1.0.9";
 try { console.log("[JuanSkip] plugin loaded, version " + PLUGIN_VERSION); } catch (_) {}
 
 // Logs robustos / último dato obtenido (para el panel del reproductor)
@@ -567,7 +567,22 @@ export async function panel(context) {
     console.log("[JuanSkip][panel] segments() error:", e);
   }
 
+  // Resumen para usuarios normales
+  const hasIntro = (finalSegments || []).some((s) => s.type === "intro");
+  const hasCredits = (finalSegments || []).some((s) => s.type === "credits" || s.type === "outro");
+  const sources = [];
+  if (tidbRaw && (Array.isArray(tidbRaw.intro) || Array.isArray(tidbRaw.credits) || Array.isArray(tidbRaw.recap) || Array.isArray(tidbRaw.preview))) sources.push("TheIntroDB");
+  if (Array.isArray(introhaterRaw) && introhaterRaw.length) sources.push("IntroHater");
+  if (aniskipRaw && aniskipRaw.found) sources.push("AniSkip");
+  const summaryLines = [];
+  summaryLines.push(hasIntro ? "✓ Intro encontrada: se puede saltar." : "✗ No se encontró intro para este episodio.");
+  summaryLines.push(hasCredits ? "✓ Créditos/outro encontrados: se pueden saltar." : "✗ No se encontraron créditos.");
+  if (sources.length) summaryLines.push("Fuentes con datos: " + sources.join(", ") + ".");
+  else summaryLines.push("Ninguna fuente tiene datos para este título.");
+
   const nodes = [];
+  nodes.push({ type: "section", title: "Resumen" });
+  for (const l of summaryLines) nodes.push({ type: "text", text: l });
   nodes.push({ type: "section", title: "JuanSkip — datos obtenidos" });
   nodes.push({ type: "text", text: "Título: " + (context.title || "?") });
   nodes.push({ type: "text", text: "Tipo: " + context.kind + "  Temporada: " + (season !== null ? season : "-") + "  Episodio: " + (episode !== null ? episode : "-") });
