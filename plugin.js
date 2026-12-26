@@ -5,7 +5,7 @@ const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
 const INTROHATER_API = "https://introhater.com/api/v1/segments";
-const PLUGIN_VERSION = "1.0.10";
+const PLUGIN_VERSION = "1.0.11";
 try { console.log("[JuanSkip] plugin loaded, version " + PLUGIN_VERSION); } catch (_) {}
 
 // Logs robustos / último dato obtenido (para el panel del reproductor)
@@ -582,6 +582,7 @@ export async function panel(context) {
   summaryLines.push(hasCredits ? "✓ Créditos/outro encontrados: se pueden saltar." : "✗ No se encontraron créditos.");
   if (sources.length) summaryLines.push("Fuentes con datos: " + sources.join(", ") + ".");
   else summaryLines.push("Ninguna fuente tiene datos para este título.");
+  summaryLines.push("El botón aparece al reproducir. Si no aparece, reinicia Kino (caché de sesión).")
 
   const nodes = [];
   nodes.push({ type: "section", title: "Resumen" });
