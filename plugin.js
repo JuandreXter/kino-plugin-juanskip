@@ -5,6 +5,8 @@ const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
 const INTROHATER_API = "https://introhater.com/api/v1/segments";
+const PLUGIN_VERSION = "1.0.8";
+try { console.log("[JuanSkip] plugin loaded, version " + PLUGIN_VERSION); } catch (_) {}
 
 // Logs robustos / último dato obtenido (para el panel del reproductor)
 let lastTheIntroDBRaw = null;
@@ -312,6 +314,16 @@ function cleanSegments(list, durationMs) {
   return kept;
 }
 
+// Resolver IMDb ID a partir de TMDB ID cuando falta
+async function resolveImdbIfMissing(imdbId, tmdbId, isEpisode) {
+  if (imdbId || !tmdbId || typeof kino === "undefined" || !kino || typeof kino.tmdb !== "function") return imdbId;
+  try {
+    const ext = await kino.tmdb(`/${isEpisode ? "tv" : "movie"}/${tmdbId}/external_ids`);
+    if (ext && typeof ext.imdb_id === "string") return ext.imdb_id;
+  } catch (_) {}
+  return imdbId;
+}
+
 // Resolver IDs (tmdb/imdb) por título cuando no vienen en el contexto
 async function resolveIdsFromTitle(title, isEpisode) {
   const out = { tmdb: null, imdb: null };
@@ -357,6 +369,10 @@ export async function segments(query) {
     const resolved = await resolveIdsFromTitle(showTitle, isEpisode);
     if (resolved.imdb) imdbId = resolved.imdb;
     if (resolved.tmdb) tmdbId = resolved.tmdb;
+  }
+  // Si falta IMDb pero hay TMDB, resolver IMDb por external_ids
+  if (!imdbId && tmdbId) {
+    imdbId = await resolveImdbIfMissing(imdbId, tmdbId, isEpisode);
   }
 
   // Si no tenemos título pero sí TMDB ID y es una serie, consultar kino.tmdb para facilitar la búsqueda en AniSkip
@@ -426,6 +442,12 @@ export async function panel(context) {
     const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
     const resolved = await resolveIdsFromTitle(context.title, isEpisode);
     ids = { ...ids, ...(resolved.imdb ? { imdb: resolved.imdb } : {}), ...(resolved.tmdb ? { tmdb: resolved.tmdb } : {}) };
+  }
+  // Si falta IMDb pero hay TMDB, resolver IMDb
+  if (ids && !ids.imdb && ids.tmdb) {
+    const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
+    const imdb = await resolveImdbIfMissing(null, ids.tmdb, isEpisode);
+    if (imdb) ids = { ...ids, imdb };
   }
   const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
   const imdbId = typeof ids.imdb === "string" ? ids.imdb : null;
