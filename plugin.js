@@ -312,6 +312,27 @@ function cleanSegments(list, durationMs) {
   return kept;
 }
 
+// Resolver IDs (tmdb/imdb) por título cuando no vienen en el contexto
+async function resolveIdsFromTitle(title, isEpisode) {
+  const out = { tmdb: null, imdb: null };
+  if (!title || typeof kino === "undefined" || !kino || typeof kino.tmdb !== "function") return out;
+  try {
+    const path = (isEpisode ? "/search/tv" : "/search/movie") + "?query=" + encodeURIComponent(String(title));
+    const data = await kino.tmdb(path);
+    const results = data && Array.isArray(data.results) ? data.results : [];
+    if (!results.length) return out;
+    const first = results[0];
+    if (first && typeof first.id === "number") out.tmdb = first.id;
+    if (out.tmdb) {
+      try {
+        const ext = await kino.tmdb(`/${isEpisode ? "tv" : "movie"}/${out.tmdb}/external_ids`);
+        if (ext && typeof ext.imdb_id === "string") out.imdb = ext.imdb_id;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return out;
+}
+
 // Exportación principal para Kino
 export async function segments(query) {
   if (!query || typeof query !== "object") return [];
@@ -320,8 +341,8 @@ export async function segments(query) {
   const showIds = query.show?.ids || {};
   const queryIds = query.ids || {};
 
-  const imdbId = queryIds.imdb || showIds.imdb || (typeof query.imdbId === "string" ? query.imdbId : null);
-  const tmdbId = queryIds.tmdb || showIds.tmdb || (typeof query.tmdbId === "number" ? query.tmdbId : null);
+  let imdbId = queryIds.imdb || showIds.imdb || (typeof query.imdbId === "string" ? query.imdbId : null);
+  let tmdbId = queryIds.tmdb || showIds.tmdb || (typeof query.tmdbId === "number" ? query.tmdbId : null);
   const tvdbId = queryIds.tvdb || showIds.tvdb;
   const malId = queryIds.mal || showIds.mal;
   const anilistId = queryIds.anilist || showIds.anilist;
@@ -330,6 +351,13 @@ export async function segments(query) {
 
   const season = typeof query.season === "number" ? query.season : null;
   const episode = typeof query.episode === "number" ? query.episode : null;
+
+  // Fallback: si no hay IDs pero sí título, intentar resolver vía kino.tmdb
+  if (!imdbId && !tmdbId && !tvdbId && showTitle) {
+    const resolved = await resolveIdsFromTitle(showTitle, isEpisode);
+    if (resolved.imdb) imdbId = resolved.imdb;
+    if (resolved.tmdb) tmdbId = resolved.tmdb;
+  }
 
   // Si no tenemos título pero sí TMDB ID y es una serie, consultar kino.tmdb para facilitar la búsqueda en AniSkip
   if (!showTitle && !malId && !anilistId && tmdbId && isEpisode) {
@@ -392,7 +420,13 @@ export async function panel(context) {
     console.log("[JuanSkip] panel context:", JSON.stringify(context));
   } catch (_) {}
 
-  const ids = (context && context.ids) || {};
+  let ids = (context && context.ids) || {};
+  // Fallback por título si no hay IDs (p. ej. paneles contribuidos)
+  if ((!ids || (!ids.imdb && !ids.tmdb && !ids.tvdb)) && context.title) {
+    const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
+    const resolved = await resolveIdsFromTitle(context.title, isEpisode);
+    ids = { ...ids, ...(resolved.imdb ? { imdb: resolved.imdb } : {}), ...(resolved.tmdb ? { tmdb: resolved.tmdb } : {}) };
+  }
   const isEpisode = context.kind === "episode" || (typeof context.season === "number" && typeof context.episode === "number");
   const imdbId = typeof ids.imdb === "string" ? ids.imdb : null;
   const tmdbId = typeof ids.tmdb === "number" ? ids.tmdb : null;
