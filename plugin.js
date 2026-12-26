@@ -4,10 +4,12 @@
 const THEINTRODB_API = "https://api.theintrodb.org/v4/media";
 const ANISKIP_API = "https://api.aniskip.com/v2/skip-times";
 const ANILIST_API = "https://graphql.anilist.co";
+const INTROHATER_API = "https://introhater.com/api/v1/segments";
 
 // Logs robustos / último dato obtenido (para el panel del reproductor)
 let lastTheIntroDBRaw = null;
 let lastAniSkipRaw = null;
+let lastIntroHaterRaw = null;
 let lastSegmentsResult = null;
 
 function isEnabled(key, defaultValue = true) {
@@ -197,6 +199,52 @@ async function fetchAniSkip(params) {
   return segments;
 }
 
+// 4. Obtener marcas de tiempo desde IntroHater (base comunitaria por IMDb ID)
+async function fetchIntroHater(params) {
+  const { isEpisode, imdbId, season, episode, durationMs } = params;
+  if (!imdbId || !/^tt\d{5,10}$/.test(imdbId)) return [];
+
+  let videoId = imdbId;
+  if (isEpisode && typeof season === "number" && typeof episode === "number") {
+    videoId = `${imdbId}:${season}:${episode}`;
+  }
+
+  const url = INTROHATER_API + "/" + encodeURIComponent(videoId);
+  const res = await kino.fetch(url, { headers: { Accept: "application/json" } });
+  if (!res || !res.ok) return [];
+
+  const data = await res.json();
+  lastIntroHaterRaw = data;
+  try { console.log("[JuanSkip] IntroHater raw:", JSON.stringify(data)); } catch (_) {}
+  if (!Array.isArray(data)) return [];
+
+  const segments = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const label = String(item.label || "").toLowerCase();
+    const startSec = Number(item.start);
+    const endSec = Number(item.end);
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) continue;
+
+    const startMs = Math.round(startSec * 1000);
+    let endMs = Math.round(endSec * 1000);
+    if (endMs <= startMs) continue;
+    if (durationMs && durationMs > 0) endMs = Math.min(endMs, durationMs);
+    if (endMs - startMs < 1000) continue;
+
+    let type = null;
+    if (label === "intro" || label === "op") type = "intro";
+    else if (label === "outro" || label === "credits" || label === "ed") type = "credits";
+    else if (label === "recap") type = "intro";
+    else if (label === "preview") type = "preview";
+    else continue;
+
+    segments.push({ type, startMs, endMs });
+  }
+
+  return segments;
+}
+
 // Normalización, unificación de recaps con intros y eliminación de solapamientos
 function cleanSegments(list, durationMs) {
   const validTypes = ["intro", "outro", "recap", "credits", "preview"];
@@ -297,6 +345,7 @@ export async function segments(query) {
 
   const enableTheIntroDB = isEnabled("enable_theintrodb", true);
   const enableAniSkip = isEnabled("enable_aniskip", true);
+  const enableIntroHater = isEnabled("enable_introhater", true);
 
   const fetchTasks = [];
 
@@ -311,6 +360,13 @@ export async function segments(query) {
   if (enableTheIntroDB && (imdbId || tmdbId || tvdbId)) {
     fetchTasks.push(
       fetchTheIntroDB({ isEpisode, imdbId, tmdbId, tvdbId, season, episode, durationMs }).catch(() => [])
+    );
+  }
+
+  // IntroHater si está habilitado y tenemos IMDb ID
+  if (enableIntroHater && imdbId) {
+    fetchTasks.push(
+      fetchIntroHater({ isEpisode, imdbId, season, episode, durationMs }).catch(() => [])
     );
   }
 
@@ -413,6 +469,32 @@ export async function panel(context) {
     aniskipError = "No aplica (no es episodio o sin MAL/AniList/título)";
   }
 
+  // IntroHater raw
+  let introhaterRaw = null;
+  let introhaterError = null;
+  let introhaterUrl = null;
+  if (imdbId) {
+    try {
+      let videoId = imdbId;
+      if (isEpisode && season !== null && episode !== null) videoId = `${imdbId}:${season}:${episode}`;
+      introhaterUrl = INTROHATER_API + "/" + encodeURIComponent(videoId);
+      console.log("[JuanSkip][panel] IntroHater URL:", introhaterUrl);
+      const res = await kino.fetch(introhaterUrl, { headers: { Accept: "application/json" } });
+      console.log("[JuanSkip][panel] IntroHater status:", res && res.status);
+      if (res && res.ok) {
+        introhaterRaw = await res.json();
+        console.log("[JuanSkip][panel] IntroHater raw:", JSON.stringify(introhaterRaw));
+      } else {
+        introhaterError = "HTTP " + (res ? res.status : "sin respuesta");
+      }
+    } catch (e) {
+      introhaterError = String(e);
+      console.log("[JuanSkip][panel] IntroHater error:", introhaterError);
+    }
+  } else {
+    introhaterError = "Sin IMDb ID";
+  }
+
   // Segmentos finales
   let finalSegments = [];
   try {
@@ -447,6 +529,12 @@ export async function panel(context) {
   if (aniskipUrl) nodes.push({ type: "text", text: "URL: " + truncateText(aniskipUrl, 500) });
   if (aniskipError) nodes.push({ type: "text", text: "Info: " + aniskipError });
   else if (aniskipRaw) nodes.push({ type: "text", text: truncateText(JSON.stringify(aniskipRaw), 1800) });
+  else nodes.push({ type: "text", text: "Sin respuesta" });
+
+  nodes.push({ type: "section", title: "IntroHater (raw)" });
+  if (introhaterUrl) nodes.push({ type: "text", text: "URL: " + truncateText(introhaterUrl, 500) });
+  if (introhaterError) nodes.push({ type: "text", text: "Info: " + introhaterError });
+  else if (introhaterRaw) nodes.push({ type: "text", text: truncateText(JSON.stringify(introhaterRaw), 1800) });
   else nodes.push({ type: "text", text: "Sin respuesta" });
 
   nodes.push({ type: "section", title: "Segmentos finales (JuanSkip)" });
