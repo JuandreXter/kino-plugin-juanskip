@@ -50,7 +50,7 @@ async function fetchTheIntroDB(params) {
     preview: "preview",
   };
 
-  for (const [key, kinoType] of Object.entries(typeMap)) {
+  for (const [key, baseType] of Object.entries(typeMap)) {
     const list = data[key];
     if (!Array.isArray(list)) continue;
 
@@ -59,8 +59,15 @@ async function fetchTheIntroDB(params) {
       const rawStart = item.start_ms;
       const rawEnd = item.end_ms;
 
+      // Sentinel de "sin segmento": ambos null
+      if (rawStart == null && rawEnd == null) continue;
+
       const startMs = rawStart != null && Number.isFinite(Number(rawStart)) ? Math.round(Number(rawStart)) : 0;
       let endMs = rawEnd != null && Number.isFinite(Number(rawEnd)) ? Math.round(Number(rawEnd)) : null;
+
+      // Sentinels por tipo: intro/recap de 0 ms; credits/preview con start 0
+      if ((baseType === "intro" || baseType === "recap") && endMs === 0) continue;
+      if ((baseType === "credits" || baseType === "preview") && startMs === 0) continue;
 
       if (endMs === null) {
         if (durationMs && durationMs > startMs) {
@@ -71,7 +78,20 @@ async function fetchTheIntroDB(params) {
         }
       }
 
-      if (startMs >= 0 && endMs - startMs >= 1000) {
+      if (endMs == null || endMs - startMs < 1000) continue;
+
+      // Agrupar categorías de TheIntroDB bajo los botones que Kino sí soporta
+      // (intro y credits/outro): recap temprano -> intro; preview final -> credits
+      let kinoType = baseType;
+      if (baseType === "recap") {
+        const early = startMs < 180000 || (durationMs != null && startMs < durationMs * 0.3);
+        if (early) kinoType = "intro";
+      } else if (baseType === "preview") {
+        const trailing = (durationMs != null && startMs >= durationMs * 0.6) || (durationMs == null && startMs >= 180000);
+        if (trailing) kinoType = "credits";
+      }
+
+      if (startMs >= 0) {
         segments.push({
           type: kinoType,
           startMs,
@@ -155,7 +175,9 @@ async function fetchAniSkip(params) {
         type = "outro";
       }
     } else if (item.skipType === "recap") {
-      type = "recap";
+      // AniSkip: el recap es "previously on..." al inicio; se promueve a intro
+      // para que Kino muestre el botón de saltar
+      type = "intro";
     }
 
     if (type) {
@@ -189,29 +211,35 @@ function cleanSegments(list, durationMs) {
     valid.push({ type: seg.type, startMs: seg.startMs, endMs: end });
   }
 
-  // Soporte para saltar resumen/recap ("Previamente en..."):
-  // Como Kino solo activa el botón "Saltar intro" para segments de tipo "intro",
-  // si el episodio tiene un recap al inicio:
-  const intros = valid.filter((s) => s.type === "intro");
-  const earlyRecap = valid.find(
-    (s) => s.type === "recap" && s.startMs < 180000 && s.endMs > s.startMs
-  );
-
-  if (earlyRecap) {
-    if (intros.length === 0) {
-      // Si la serie no tiene intro registrada pero sí recap, promoverlo a intro para activar el botón
-      valid.push({ type: "intro", startMs: earlyRecap.startMs, endMs: earlyRecap.endMs });
-    } else {
-      // Si la intro empieza justo al terminar el recap (o casi contigua), expandir la intro
-      const firstIntro = intros.sort((a, b) => a.startMs - b.startMs)[0];
-      if (firstIntro.startMs >= earlyRecap.startMs && firstIntro.startMs <= earlyRecap.endMs + 5000) {
-        firstIntro.startMs = earlyRecap.startMs;
-      }
+  // Agrupar las categorías de TheIntroDB bajo los botones que Kino soporta
+  // (intro y credits/outro): todo recap se promueve a intro para que sea saltabe;
+  // preview final se convierte a credits para agruparse con los créditos.
+  for (const seg of valid) {
+    if (seg.type === "recap") seg.type = "intro";
+    if (seg.type === "preview") {
+      const laterCredits = valid.some((c) => c.type === "credits" && c.startMs > seg.startMs);
+      const isTrailing = !knownDuration || seg.startMs >= durationMs * 0.6;
+      if (!laterCredits && isTrailing) seg.type = "credits";
     }
   }
 
   // Ordenar cronológicamente por inicio
   valid.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+  // Fusionar segmentos adyacentes del mismo tipo (gap <= 5s) para agrupar
+  // recap+intro y credits+preview en un solo botón
+  const merged = [];
+  for (const seg of valid) {
+    const last = merged[merged.length - 1];
+    if (last && last.type === seg.type && seg.startMs <= last.endMs + 5000) {
+      last.endMs = Math.max(last.endMs, seg.endMs);
+      last.startMs = Math.min(last.startMs, seg.startMs);
+    } else {
+      merged.push({ type: seg.type, startMs: seg.startMs, endMs: seg.endMs });
+    }
+  }
+  valid.length = 0;
+  valid.push(...merged);
 
   // Evitar solapamientos del mismo tipo y limitar a 10 segmentos
   const kept = [];
